@@ -128,6 +128,9 @@ export const formLogicFn = (t) => {
             configValidationMessage: '',
             customUA: '',
             transformSpec: '',
+            transformPreview: '',
+            transformPreviewLoading: false,
+            transformPreviewTimer: null,
             loading: false,
             generatedLinks: null,
             shortenedLinks: null,
@@ -189,6 +192,7 @@ export const formLogicFn = (t) => {
                 this.$watch('input', val => {
                     localStorage.setItem('inputTextarea', val);
                     this.handleInputChange(val);
+                    this.scheduleTransformPreview();
                 });
                 this.$watch('showAdvanced', val => localStorage.setItem('advancedToggle', val));
                 this.$watch('groupByCountry', val => localStorage.setItem('groupByCountry', val));
@@ -197,7 +201,10 @@ export const formLogicFn = (t) => {
                 this.$watch('externalController', val => localStorage.setItem('externalController', val));
                 this.$watch('externalUiDownloadUrl', val => localStorage.setItem('externalUiDownloadUrl', val));
                 this.$watch('customUA', val => localStorage.setItem('userAgent', val));
-                this.$watch('transformSpec', val => localStorage.setItem('transformSpec', val));
+                this.$watch('transformSpec', val => {
+                    localStorage.setItem('transformSpec', val);
+                    this.scheduleTransformPreview();
+                });
                 this.$watch('configEditor', val => {
                     localStorage.setItem('configEditor', val);
                     this.resetConfigValidation();
@@ -391,6 +398,51 @@ export const formLogicFn = (t) => {
                     url.searchParams.delete('configId');
                 }
                 window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
+            },
+
+            // A real preview has to run the same pipeline server-side; cloning the
+            // engine in the browser would drift within a week.
+            scheduleTransformPreview() {
+                if (this.transformPreviewTimer) clearTimeout(this.transformPreviewTimer);
+                this.transformPreviewTimer = setTimeout(() => this.fetchTransformPreview(), 700);
+            },
+
+            async fetchTransformPreview() {
+                const spec = (this.transformSpec || '').trim();
+                const input = (this.input || '').trim();
+                if (!spec || !input) {
+                    this.transformPreview = '';
+                    return;
+                }
+                let parsed;
+                try {
+                    parsed = JSON.parse(spec);
+                } catch (error) {
+                    this.transformPreview = '';
+                    return;
+                }
+                const english = window.APP_LANG === 'en-US';
+                this.transformPreviewLoading = true;
+                try {
+                    const params = new URLSearchParams();
+                    params.append('config', input);
+                    params.append('transform', JSON.stringify(parsed));
+                    params.append('preview', '1');
+                    const response = await fetch(window.location.origin + '/clash?' + params.toString());
+                    if (!response.ok) throw new Error(await response.text());
+                    const data = await response.json();
+                    const head = english
+                        ? data.proxies + ' nodes · ' + data.groups + ' groups · ' + data.rules + ' rules'
+                        : data.proxies + ' 节点 · ' + data.groups + ' 组 · ' + data.rules + ' 规则';
+                    const warnings = (data.warnings || []).length;
+                    this.transformPreview = warnings
+                        ? head + (english ? ' · ' + warnings + ' warnings' : ' · ' + warnings + ' 条告警')
+                        : head;
+                } catch (error) {
+                    this.transformPreview = (english ? 'preview failed: ' : '预览失败：') + (error.message || error);
+                } finally {
+                    this.transformPreviewLoading = false;
+                }
             },
 
             transformSpecState() {

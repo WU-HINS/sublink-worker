@@ -125,8 +125,12 @@ rules:
 
 ## Web 界面
 
-首页「高级选项」里多了一块**转换引擎**编辑区：贴 JSON、实时校验、两个预设（多维重组 / 规则重写）。
+首页「高级选项」里多了一块**转换引擎**编辑区：贴 JSON、实时校验、两个预设（多维重组 / 规则重写），右侧实时显示**将生成的拓扑**（`39 节点 · 17 组 · 7 规则 · 5 条告警`）。
 生成链接时它会 `POST /transform` 换回 `transformId` 再拼进 `/clash`、`/singbox`、`/surge` 三个链接——所以 spec 再长也不占 URL；`/xray` 不带该参数（它没有规则模型）。
+
+预览走 `GET /clash?...&preview=1`，服务端跑**同一条管线**后只回 `{proxies, groups, rules, warnings}`，不在浏览器里复刻引擎——复刻出来的数字一周后就会和真实输出对不上。
+
+预览会真的去拉一次订阅，输入是远端 URL 时前端做了 700ms 防抖；生产部署建议在 nginx 侧对 `/clash` 开 `proxy_cache`。
 
 ## 长配置：transformId
 
@@ -160,13 +164,28 @@ curl -X POST https://sub.example.com/ruleset \
 
 把返回的 `provider` 放进 transform 的 `rule-providers`，再用 `RULE-SET,corp,DIRECT` 引用即可。引擎会把 spec 里声明的 provider 登记为已知规则集，因此不会被「未知规则集」剪枝。
 
-`GET /ruleset/:id` 输出 mihomo 的 classic payload 形式（`behavior: domain` 与 `ipcidr` 通用）：
+同一份 payload 按扩展名出四种格式，`POST /ruleset` 的响应里直接给全：
+
+| URL | 消费者 | 形态 |
+|---|---|---|
+| `/ruleset/:id` 或 `.yaml` | mihomo | `payload:` 列表 |
+| `/ruleset/:id.conf` | Surge | `DOMAIN-SUFFIX,host` / `IP-CIDR,cidr,no-resolve` 行 |
+| `/ruleset/:id.json` | Xray | `{ "domain": ["domain:host"] }` / `{ "ip": [...] }` |
+| `/ruleset/:id.txt` | 其他 | 纯值列表 |
 
 ```yaml
 payload:
   - "+.corp.example.com"
   - "intranet.example.com"
 ```
+
+```ini
+# /ruleset/:id.conf（Surge RULESET 文件，行内不带策略）
+DOMAIN-SUFFIX,corp.example.com
+DOMAIN-SUFFIX,intranet.example.com
+```
+
+未知扩展名返回 400，而不是回落到 YAML——回落会让 `RULE-SET` 拿到一堆解析不了的规则行。
 
 ## 限制
 

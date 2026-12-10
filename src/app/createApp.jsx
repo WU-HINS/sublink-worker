@@ -177,7 +177,19 @@ export function createApp(bindings = {}) {
             if (builder.transformWarnings && builder.transformWarnings.length) {
                 headers['x-transform-warnings'] = String(builder.transformWarnings.length);
             }
-            return c.text(builder.formatConfig(), 200, headers);
+            const rendered = builder.formatConfig();
+            // Preview returns the shape of the result instead of the result: the
+            // editor needs counts, not a 20 KB config it would have to re-parse.
+            if (parseBooleanFlag(c.req.query('preview'))) {
+                const built = builder.config || {};
+                return c.json({
+                    proxies: (built.proxies || []).length,
+                    groups: (built['proxy-groups'] || []).length,
+                    rules: (built.rules || []).length,
+                    warnings: builder.transformWarnings || []
+                });
+            }
+            return c.text(rendered, 200, headers);
         } catch (error) {
             return handleError(c, error, runtime.logger);
         }
@@ -412,11 +424,17 @@ export function createApp(bindings = {}) {
             return c.json({
                 rulesetId: rulesetId,
                 url: '/ruleset/' + rulesetId,
+                urls: {
+                    mihomo: '/ruleset/' + rulesetId + '.yaml',
+                    surge: '/ruleset/' + rulesetId + '.conf',
+                    xray: '/ruleset/' + rulesetId + '.json',
+                    plain: '/ruleset/' + rulesetId + '.txt'
+                },
                 provider: {
                     type: 'http',
                     behavior: behavior,
                     format: 'yaml',
-                    url: '/ruleset/' + rulesetId,
+                    url: '/ruleset/' + rulesetId + '.yaml',
                     path: './rules/' + rulesetId + '.yaml',
                     interval: 86400
                 }
@@ -426,19 +444,22 @@ export function createApp(bindings = {}) {
         }
     });
 
+    // One stored payload, four renderings: mihomo wants YAML, Surge wants rule
+    // lines without a policy, Xray wants its own domain/ip arrays, and plain
+    // text is handy for anything else.
     app.get('/ruleset/:id', async (c) => {
         try {
-            const id = c.req.param('id');
+            const raw = c.req.param('id');
+            const dot = raw.lastIndexOf('.');
+            const ext = dot > 0 ? raw.slice(dot + 1).toLowerCase() : 'yaml';
+            const id = dot > 0 ? raw.slice(0, dot) : raw;
             if (!RULESET_ID_RE.test(id)) return c.text('not found', 404);
+            if (!RULESET_FORMATS[ext]) return c.text('unsupported format: ' + ext + ' (yaml, conf, json, txt)', 400);
             const storage = requireConfigStorage(services.configStorage);
             const stored = await storage.getConfigById(id);
             if (!stored || !Array.isArray(stored.payload)) return c.text('not found', 404);
-            // Emit the classic payload form, which mihomo accepts for
-            // behavior: domain and behavior: ipcidr alike.
-            const body = ['payload:'].concat(stored.payload.map(function (item) {
-                return '  - ' + JSON.stringify(String(item));
-            })).join('\n') + '\n';
-            return c.text(body, 200, { 'Content-Type': 'text/yaml; charset=utf-8' });
+            const rendered = RULESET_FORMATS[ext](stored);
+            return c.text(rendered.body, 200, { 'Content-Type': rendered.type });
         } catch (error) {
             return handleError(c, error, runtime.logger);
         }
@@ -545,6 +566,38 @@ function parseJsonArray(raw) {
 // let any caller pull another user's stored base config by guessing a key.
 const TRANSFORM_ID_RE = /^transform_[A-Za-z0-9]{6,16}$/;
 const RULESET_ID_RE = /^ruleset_[A-Za-z0-9]{6,16}$/;
+
+// mihomo's payload entries may carry an explicit suffix marker; Surge spells
+// it as a rule keyword instead, so the marker has to be stripped either way.
+function bareValue(value) {
+    return String(value).replace(/^\+\./, '').replace(/^\./, '').trim();
+}
+
+const RULESET_FORMATS = {
+    yaml: (stored) => ({
+        type: 'text/yaml; charset=utf-8',
+        body: ['payload:'].concat(stored.payload.map(function (item) {
+            return '  - ' + JSON.stringify(String(item));
+        })).join('\n') + '\n'
+    }),
+    conf: (stored) => ({
+        type: 'text/plain; charset=utf-8',
+        body: stored.payload.map(function (item) {
+            if (stored.behavior === 'ipcidr') return 'IP-CIDR,' + bareValue(item) + ',no-resolve';
+            return 'DOMAIN-SUFFIX,' + bareValue(item);
+        }).join('\n') + '\n'
+    }),
+    json: (stored) => ({
+        type: 'application/json; charset=utf-8',
+        body: JSON.stringify(stored.behavior === 'ipcidr'
+            ? { ip: stored.payload.map(bareValue) }
+            : { domain: stored.payload.map(function (item) { return 'domain:' + bareValue(item); }) }, null, 2) + '\n'
+    }),
+    txt: (stored) => ({
+        type: 'text/plain; charset=utf-8',
+        body: stored.payload.map(bareValue).join('\n') + '\n'
+    })
+};
 const TRANSFORM_SPEC_LIMIT = 256 * 1024;
 
 async function resolveTransformSpec(c, services) {
@@ -574,7 +627,7 @@ function parseJsonObject(raw) {
 }
 
 function parseBooleanFlag(value) {
-    return value === 'true' || value === true;
+    return value === 'true' || value === '1' || value === true;
 }
 
 function parseSemverLike(value) {
