@@ -69,6 +69,34 @@ export const formLogicFn = (t) => {
             }
         };
 
+        // Presets live here so the editor can fill them without escaping JSON
+        // into HTML attributes.
+        window.TRANSFORM_PRESETS = window.TRANSFORM_PRESETS || {
+            regroup: {
+                proxies: { exclude: '剩余流量|到期|重置', dedupe: true },
+                groups: {
+                    replace: true,
+                    dimensions: ['region', 'protocol'],
+                    leaf: { name: '{region} · {protocol}' },
+                    templates: [
+                        { name: '🚀 节点选择', type: 'select', members: ['<leaf>', 'DIRECT'] },
+                        { name: '⚡ 自动选择', type: 'url-test', members: ['<all>'], interval: 300 }
+                    ],
+                    fallback: '🚀 节点选择'
+                },
+                rules: {
+                    prepend: ['DOMAIN-SUFFIX,corp.example.com,DIRECT'],
+                    ensureMatch: '🚀 节点选择'
+                }
+            },
+            rewrite: {
+                rules: {
+                    rewrite: [{ match: { type: 'GEOIP', value: '^CN$' }, target: 'DIRECT' }],
+                    drop: [{ type: 'DOMAIN-KEYWORD', value: 'adservice' }]
+                }
+            }
+        };
+
         return {
             input: '',
             showAdvanced: false,
@@ -99,6 +127,7 @@ export const formLogicFn = (t) => {
             configValidationState: '',
             configValidationMessage: '',
             customUA: '',
+            transformSpec: '',
             loading: false,
             generatedLinks: null,
             shortenedLinks: null,
@@ -136,6 +165,7 @@ export const formLogicFn = (t) => {
                 this.externalController = localStorage.getItem('externalController') || '';
                 this.externalUiDownloadUrl = localStorage.getItem('externalUiDownloadUrl') || '';
                 this.customUA = localStorage.getItem('userAgent') || '';
+                this.transformSpec = localStorage.getItem('transformSpec') || '';
                 this.configEditor = localStorage.getItem('configEditor') || '';
                 this.configType = localStorage.getItem('configType') || 'singbox';
                 this.customShortCode = localStorage.getItem('customShortCode') || '';
@@ -167,6 +197,7 @@ export const formLogicFn = (t) => {
                 this.$watch('externalController', val => localStorage.setItem('externalController', val));
                 this.$watch('externalUiDownloadUrl', val => localStorage.setItem('externalUiDownloadUrl', val));
                 this.$watch('customUA', val => localStorage.setItem('userAgent', val));
+                this.$watch('transformSpec', val => localStorage.setItem('transformSpec', val));
                 this.$watch('configEditor', val => {
                     localStorage.setItem('configEditor', val);
                     this.resetConfigValidation();
@@ -362,6 +393,18 @@ export const formLogicFn = (t) => {
                 window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
             },
 
+            transformSpecState() {
+                const raw = (this.transformSpec || '').trim();
+                if (!raw) return '';
+                try {
+                    const parsed = JSON.parse(raw);
+                    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return window.APP_LANG === 'en-US' ? 'spec must be an object' : 'spec 必须是对象';
+                    return window.APP_LANG === 'en-US' ? 'valid JSON' : 'JSON 有效';
+                } catch (error) {
+                    return (window.APP_LANG === 'en-US' ? 'invalid JSON: ' : 'JSON 解析失败: ') + error.message;
+                }
+            },
+
             async submitForm() {
                 this.loading = true;
                 this.shortenedLinks = null; // Reset shortened links when generating new links
@@ -393,11 +436,36 @@ export const formLogicFn = (t) => {
 
                     const queryString = params.toString();
 
+                    // The spec is stored server-side and referenced by id: a real
+                    // transform is far longer than a URL should carry.
+                    let transformQuery = queryString;
+                    const transformRaw = (this.transformSpec || '').trim();
+                    if (transformRaw) {
+                        let parsedSpec;
+                        try {
+                            parsedSpec = JSON.parse(transformRaw);
+                        } catch (error) {
+                            throw new Error((window.APP_LANG === 'en-US' ? 'transform spec is not valid JSON: ' : 'transform 不是合法 JSON：') + error.message);
+                        }
+                        const storeResponse = await fetch(origin + '/transform', {
+                            method: 'POST',
+                            headers: { 'content-type': 'application/json' },
+                            body: JSON.stringify({ spec: parsedSpec })
+                        });
+                        if (!storeResponse.ok) {
+                            throw new Error((window.APP_LANG === 'en-US' ? 'storing transform failed: ' : '保存 transform 失败：') + (await storeResponse.text()));
+                        }
+                        const stored = await storeResponse.json();
+                        const withTransform = new URLSearchParams(params);
+                        withTransform.append('transformId', stored.transformId);
+                        transformQuery = withTransform.toString();
+                    }
+
                     this.generatedLinks = {
                         xray: origin + '/xray?' + queryString,
-                        singbox: origin + '/singbox?' + queryString,
-                        clash: origin + '/clash?' + queryString,
-                        surge: origin + '/surge?' + queryString
+                        singbox: origin + '/singbox?' + transformQuery,
+                        clash: origin + '/clash?' + transformQuery,
+                        surge: origin + '/surge?' + transformQuery
                     };
 
                     // Scroll to results
@@ -410,7 +478,7 @@ export const formLogicFn = (t) => {
 
                 } catch (error) {
                     console.error('Error generating links:', error);
-                    alert(window.APP_TRANSLATIONS.errorGeneratingLinks);
+                    alert(error && error.message ? error.message : window.APP_TRANSLATIONS.errorGeneratingLinks);
                 } finally {
                     this.loading = false;
                 }

@@ -123,6 +123,11 @@ rules:
 | Surge 不支持 VLESS | 节点由 Surge builder 自己筛掉，引擎不做补偿 |
 | Surge 的 `FINAL` 必须在最后 | 由 `final` 统一收口，与 Clash 的 MATCH 同源 |
 
+## Web 界面
+
+首页「高级选项」里多了一块**转换引擎**编辑区：贴 JSON、实时校验、两个预设（多维重组 / 规则重写）。
+生成链接时它会 `POST /transform` 换回 `transformId` 再拼进 `/clash`、`/singbox`、`/surge` 三个链接——所以 spec 再长也不占 URL；`/xray` 不带该参数（它没有规则模型）。
+
 ## 长配置：transformId
 
 `transform` 走 query，spec 一大就撞 URL 长度上限。存一份、用 id 引用：
