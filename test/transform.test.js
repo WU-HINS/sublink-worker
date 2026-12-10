@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { applyTransform, parseRule, formatRule, clashToIR, clashFromIR, singboxToIR, singboxFromIR } from '../src/transform/index.js';
+import { applyTransform, parseRule, formatRule, clashToIR, clashFromIR, singboxToIR, singboxFromIR, surgeToIR, surgeFromIR } from '../src/transform/index.js';
 
 const clashFixture = () => ({
 	port: 7890,
@@ -146,5 +146,54 @@ describe('transform pipeline (sing-box)', () => {
 		expect(config.route.final).toBe('PROXY');
 		expect(config.route.rules.some((rule) => rule.rule_set && rule.outbound === 'DIRECT')).toBe(true);
 		expect(config.outbounds.some((outbound) => outbound.tag === 'PROXY')).toBe(true);
+	});
+});
+
+const surgeFixture = () => [
+	'#!MANAGED-CONFIG https://example/sub interval=43200',
+	'',
+	'[General]',
+	'loglevel = notify',
+	'',
+	'[Proxy]',
+	'DIRECT = direct',
+	'🇭🇰 HK1 = hysteria2, 1.2.3.4, 443, password=p, sni=www.bing.com',
+	'🇺🇸 US1 = hysteria2, 5.6.7.8, 443, password=p, sni=www.bing.com',
+	'',
+	'[Proxy Group]',
+	'🚀 节点选择 = select, 🇭🇰 HK1, 🇺🇸 US1',
+	'🔒 国内服务 = select, DIRECT',
+	'🐟 漏网之鱼 = select, 🚀 节点选择',
+	'',
+	'[Rule]',
+	'DOMAIN-SUFFIX,old.example,🔒 国内服务',
+	'GEOIP,CN,🔒 国内服务',
+	'FINAL,🐟 漏网之鱼'
+	].join('\n');
+
+describe('surge adapter', () => {
+	it('round-trips sections and keeps FINAL last', () => {
+		const ir = surgeToIR(surgeFixture());
+		expect(ir.proxies).toHaveLength(2);
+		expect(ir.final).toBe('🐟 漏网之鱼');
+		const text = surgeFromIR(ir);
+		expect(text).toContain('[General]');
+		expect(text).toContain('loglevel = notify');
+		expect(text.trim().endsWith('FINAL,🐟 漏网之鱼')).toBe(true);
+		expect(text).toContain('🇭🇰 HK1 = hysteria2, 1.2.3.4, 443');
+	});
+
+	it('regroups and remaps inside the same spec', () => {
+		const spec = {
+			proxies: { dedupe: true },
+			groups: { replace: true, dimensions: ['region'], leaf: { name: '{region}' }, templates: [{ name: 'PROXY', type: 'select', members: ['<leaf>'] }], fallback: 'PROXY' },
+			rules: { prepend: ['DOMAIN-SUFFIX,corp.example,DIRECT'], ensureMatch: 'PROXY' }
+		};
+		const { config, warnings } = applyTransform(surgeFixture(), spec, 'surge');
+		expect(config).toContain('PROXY = select');
+		expect(config).toContain('DOMAIN-SUFFIX,corp.example,DIRECT');
+		expect(config).toContain('GEOIP,CN,DIRECT');
+		expect(config.trim().endsWith('FINAL,PROXY')).toBe(true);
+		expect(warnings.length).toBeGreaterThan(0);
 	});
 });

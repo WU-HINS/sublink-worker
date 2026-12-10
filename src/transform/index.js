@@ -5,3 +5,4 @@ export { buildGroups } from './groups.js';
 export { applyRuleOps, matchRule } from './rules.js';
 export { toIR as clashToIR, fromIR as clashFromIR } from './adapters/clash.js';
 export { toIR as singboxToIR, fromIR as singboxFromIR } from './adapters/singbox.js';
+export { toIR as surgeToIR, fromIR as surgeFromIR } from './adapters/surge.js';

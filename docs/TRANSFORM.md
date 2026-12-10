@@ -28,11 +28,14 @@ IR 里只有三样东西：
 |---|---|---|---|
 | Clash / mihomo | 字符串 `TYPE,payload,target` | `proxy-groups` | 末尾 `MATCH,target` |
 | sing-box | 对象 `{domain_suffix:[…], outbound}` | `outbounds` 里的 selector / urltest | `route.final` |
+| Surge | INI 文本 `TYPE,payload,target` | `[Proxy Group]` 行 | 末尾 `FINAL,target` |
+| Xray | 无 —— `/xray` 输出的是分享链接列表，没有规则/分组模型，带 `transform` 直接 400 | | |
 
 ## 参数
 
 `GET /clash?...&transform=<URL 编码 JSON>`
 `GET /singbox?...&transform=<URL 编码 JSON>`
+`GET /surge?...&transform=<URL 编码 JSON>`
 
 | 段 | 字段 | 说明 |
 |---|---|---|
@@ -115,9 +118,13 @@ rules:
 | 重复 tag 会让 sing-box 拒绝启动 | 去重并计数告警 |
 | sing-box 规则集必须事先声明 | 引用未声明的 `RULE-SET` 直接丢弃并告警 |
 | Clash `no-resolve` 在 sing-box 无对应 | 丢弃参数（sing-box 自行决定解析） |
+| Surge 是 INI 文本，不是对象 | 只替换 `[Proxy]`/`[Proxy Group]`/`[Rule]` 三段，其余段落原样保留 |
+| Surge 的 `RULE-SET` 值是 URL 而非名字 | 跳过规则集存在性校验（`ruleSetNames = null`） |
+| Surge 不支持 VLESS | 节点由 Surge builder 自己筛掉，引擎不做补偿 |
+| Surge 的 `FINAL` 必须在最后 | 由 `final` 统一收口，与 Clash 的 MATCH 同源 |
 
 ## 限制
 
-- `/surge`、`/xray` 暂无适配器，带 `transform` 会返回 400 而不是静默忽略。
+- `/xray` 输出的是分享链接列表，没有规则/分组可改，带 `transform` 返回 400。
 - `rule-providers` 段仅 Clash 生效，规则集文件仍需自行托管。
 - 引擎不下载、不校验规则集内容，只保证引用关系自洽。

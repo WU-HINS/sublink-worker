@@ -3,6 +3,7 @@ import { groupProxiesByCountry } from '../utils.js';
 import { SURGE_CONFIG, SURGE_SITE_RULE_SET_BASEURL, SURGE_IP_RULE_SET_BASEURL, generateRules, getOutbounds, PREDEFINED_RULE_SETS, DIRECT_DEFAULT_RULES } from '../config/index.js';
 import { addProxyWithDedup } from './helpers/proxyHelpers.js';
 import { buildSelectorMembers, buildNodeSelectMembers, buildCustomRuleMembers, uniqueNames } from './helpers/groupBuilder.js';
+import { applyTransform } from '../transform/index.js';
 
 export class SurgeConfigBuilder extends BaseConfigBuilder {
     constructor(inputString, selectedRules, customRules, baseConfig, lang, userAgent, groupByCountry, includeAutoSelect = true) {
@@ -471,7 +472,16 @@ export class SurgeConfigBuilder extends BaseConfigBuilder {
 
         finalConfig.push('FINAL,' + this.t('outboundNames.Fall Back'));
 
-        return finalConfig.join('\n');
+        const rendered = finalConfig.join('\n');
+        // Surge is text, so the transform round-trips through the INI adapter
+        // and keeps every section the engine does not manage.
+        if (this.transformSpec) {
+            const result = applyTransform(rendered, this.transformSpec, 'surge');
+            this.transformWarnings = result.warnings;
+            return result.config;
+        }
+
+        return rendered;
     }
 
     getCurrentUrl() {

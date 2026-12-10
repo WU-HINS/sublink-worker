@@ -9,13 +9,15 @@
 
 import { toIR as clashToIR, fromIR as clashFromIR } from './adapters/clash.js';
 import { toIR as singboxToIR, fromIR as singboxFromIR } from './adapters/singbox.js';
+import { toIR as surgeToIR, fromIR as surgeFromIR } from './adapters/surge.js';
 import { filterProxies, renameProxies, dedupeProxies } from './proxies.js';
 import { buildGroups } from './groups.js';
 import { applyRuleOps, parseSpecRules } from './rules.js';
 
 const ADAPTERS = {
 	clash: { toIR: clashToIR, fromIR: clashFromIR },
-	singbox: { toIR: singboxToIR, fromIR: singboxFromIR }
+	singbox: { toIR: singboxToIR, fromIR: singboxFromIR },
+	surge: { toIR: surgeToIR, fromIR: surgeFromIR }
 };
 
 const KNOWN_KEYS = new Set(['proxies', 'groups', 'rules', 'rule-providers']);

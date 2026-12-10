@@ -189,11 +189,7 @@ export function createApp(bindings = {}) {
             if (!config) {
                 return c.text('Missing config parameter', 400);
             }
-            // No Surge adapter yet; failing loudly beats silently returning an
-            // untransformed config the caller believes was rewritten.
-            if (c.req.query('transform')) {
-                return c.text('transform is not supported for target=surge', 400);
-            }
+
 
             const selectedRules = parseSelectedRules(c.req.query('selectedRules'));
             const customRules = parseJsonArray(c.req.query('customRules'));
@@ -209,6 +205,7 @@ export function createApp(bindings = {}) {
                 baseConfig = await storage.getConfigById(configId);
             }
 
+            const transformSpec = parseJsonObject(c.req.query('transform'));
             const builder = new SurgeConfigBuilder(
                 config,
                 selectedRules,
@@ -219,6 +216,7 @@ export function createApp(bindings = {}) {
                 groupByCountry,
                 includeAutoSelect
             );
+            builder.transformSpec = transformSpec;
             builder.setSubscriptionUrl(c.req.url);
             await builder.build();
 
@@ -226,7 +224,11 @@ export function createApp(bindings = {}) {
             if (userinfo) {
                 c.header('subscription-userinfo', userinfo);
             }
-            return c.text(builder.formatConfig());
+            const rendered = builder.formatConfig();
+            if (builder.transformWarnings && builder.transformWarnings.length) {
+                c.header('x-transform-warnings', String(builder.transformWarnings.length));
+            }
+            return c.text(rendered);
         } catch (error) {
             return handleError(c, error, runtime.logger);
         }
@@ -280,8 +282,10 @@ export function createApp(bindings = {}) {
         if (!inputString) {
             return c.text('Missing config parameter', 400);
         }
+        // /xray returns a share-link list, not a config with rules or groups,
+        // so there is nothing for the transform engine to rewrite.
         if (c.req.query('transform')) {
-            return c.text('transform is not supported for target=xray', 400);
+            return c.text('transform is not applicable to target=xray (share-link list, no rule/group model)', 400);
         }
 
         const proxylist = inputString.split('\n');
