@@ -94,6 +94,11 @@ export const formLogicFn = (t) => {
                     rewrite: [{ match: { type: 'GEOIP', value: '^CN$' }, target: 'DIRECT' }],
                     drop: [{ type: 'DOMAIN-KEYWORD', value: 'adservice' }]
                 }
+            },
+            appendOnly: {
+                rules: {
+                    prepend: ['DOMAIN-SUFFIX,hinswu.top,DIRECT']
+                }
             }
         };
 
@@ -419,6 +424,7 @@ export const formLogicFn = (t) => {
                     fallbackGroup: '',
                     prependText: '',
                     appendText: '',
+                    dedupeRules: false,
                     ensureMatch: '',
                     rewrites: [],
                     drops: []
@@ -534,6 +540,7 @@ export const formLogicFn = (t) => {
                         return matcher;
                     });
                 }
+                if (f.dedupeRules) rules.dedupe = true;
                 if (String(f.ensureMatch || '').trim()) rules.ensureMatch = String(f.ensureMatch).trim();
                 if (Object.keys(rules).length) spec.rules = rules; else delete spec.rules;
 
@@ -575,6 +582,7 @@ export const formLogicFn = (t) => {
                 const r = parsed.rules || {};
                 f.prependText = (r.prepend || []).join('\n');
                 f.appendText = (r.append || []).join('\n');
+                f.dedupeRules = r.dedupe === true;
                 f.ensureMatch = r.ensureMatch || '';
                 f.rewrites = (r.rewrite || []).map(function (item) {
                     const match = item.match || item;

@@ -43,7 +43,9 @@ export function applyRuleOps(rules, spec, context) {
 	let merged = list.concat(parseSpecRules(ops.append || []));
 	merged = parseSpecRules(ops.prepend || []).concat(merged);
 
-	if (ops.dedupe !== false) merged = dedupe(merged);
+	// Off by default: this engine edits someone else's rule list, and removing
+	// lines that were not asked about is exactly the surprise we want to avoid.
+	if (ops.dedupe === true) merged = dedupe(merged);
 	return merged;
 }
 

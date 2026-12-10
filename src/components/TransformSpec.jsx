@@ -32,6 +32,8 @@ const LABELS = {
     prepend: '插到最前（每条一行）',
     append: '追加到末尾（每条一行）',
     ensureMatch: '兜底规则（MATCH）目标',
+    dedupeRules: '去掉完全重复的规则',
+    appendOnly: '仅追加一条',
     rewrite: '规则重写',
     rewriteHint: '把命中的规则改指向另一个组',
     drop: '规则丢弃',
@@ -66,6 +68,8 @@ const LABELS = {
     prepend: 'Prepend (one rule per line)',
     append: 'Append (one rule per line)',
     ensureMatch: 'MATCH target',
+    dedupeRules: 'Drop exactly duplicated rules',
+    appendOnly: 'Append only',
     rewrite: 'Rule rewrite',
     rewriteHint: 'Point matching rules at another group',
     drop: 'Rule drop',
@@ -105,6 +109,7 @@ export const TransformSpec = (props) => {
               {L.json}
             </button>
           </div>
+          <button type="button" x-on:click="applyTransformPreset('appendOnly')" class={MINI}>{L.appendOnly}</button>
           <button type="button" x-on:click="applyTransformPreset('regroup')" class={MINI}>{L.example}</button>
           <button type="button" x-on:click="clearTransform()" class={MINI}>{L.clear}</button>
         </div>
@@ -168,6 +173,10 @@ export const TransformSpec = (props) => {
             <label><span class={LABEL}>{L.append}</span><textarea x-model="transformForm.appendText" rows="3" spellcheck="false" class={FIELD + ' font-mono text-xs'} placeholder="IP-CIDR,10.0.0.0/8,DIRECT,no-resolve"></textarea></label>
           </div>
           <label class="block mt-3"><span class={LABEL}>{L.ensureMatch}</span><input type="text" x-model="transformForm.ensureMatch" class={FIELD} /></label>
+          <label class="flex items-center gap-2 mt-3 text-sm text-gray-700 dark:text-gray-200">
+            <input type="checkbox" x-model="transformForm.dedupeRules" class="w-4 h-4 rounded border-gray-300 text-primary-600 focus:ring-primary-500 dark:bg-gray-700 dark:border-gray-600" />
+            <span>{L.dedupeRules}</span>
+          </label>
         </div>
 
         <div class="pt-4 border-t border-gray-200 dark:border-gray-700">

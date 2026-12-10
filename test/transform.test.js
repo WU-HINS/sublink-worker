@@ -208,3 +208,17 @@ describe('rule providers', () => {
 		expect(config['rule-providers'].corp.url).toBe('https://example/ruleset/corp.yaml');
 	});
 });
+
+describe('append-only semantics', () => {
+	it('keeps duplicated rules and unrelated targets when nothing asks otherwise', () => {
+		const rules = [
+			'GEOIP,CN,🔒 国内服务',
+			'GEOIP,CN,🔒 国内服务',
+			'MATCH,🐟 漏网之鱼'
+		];
+		const { config } = applyTransform({ ...clashFixture(), rules }, { rules: { prepend: ['DOMAIN-SUFFIX,hinswu.top,DIRECT'] } }, 'clash');
+		expect(config.rules[0]).toBe('DOMAIN-SUFFIX,hinswu.top,DIRECT');
+		expect(config.rules.filter((line) => line === 'GEOIP,CN,🔒 国内服务')).toHaveLength(2);
+		expect(config.rules.slice(1)).toEqual(rules);
+	});
+});
