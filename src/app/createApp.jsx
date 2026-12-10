@@ -283,8 +283,9 @@ export function createApp(bindings = {}) {
             return c.text('Missing config parameter', 400);
         }
         // /xray returns a share-link list, not a config with rules or groups,
-        // so there is nothing for the transform engine to rewrite.
-        if (c.req.query('transform')) {
+        // so there is nothing for the transform engine to rewrite. Reject both
+        // spellings: silently ignoring transformId would look like success.
+        if (c.req.query('transform') || c.req.query('transformId')) {
             return c.text('transform is not applicable to target=xray (share-link list, no rule/group model)', 400);
         }
 
