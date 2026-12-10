@@ -123,8 +123,49 @@ rules:
 | Surge 不支持 VLESS | 节点由 Surge builder 自己筛掉，引擎不做补偿 |
 | Surge 的 `FINAL` 必须在最后 | 由 `final` 统一收口，与 Clash 的 MATCH 同源 |
 
+## 长配置：transformId
+
+`transform` 走 query，spec 一大就撞 URL 长度上限。存一份、用 id 引用：
+
+```bash
+curl -X POST https://sub.example.com/transform \
+  -H 'content-type: application/json' \
+  -d '{"spec":{"proxies":{"exclude":"剩余流量"},"rules":{"ensureMatch":"PROXY"}}}'
+# → {"transformId":"transform_sQ3sofYI","hint":"append &transformId=... to /clash"}
+
+curl 'https://sub.example.com/clash?config=<订阅>&transformId=transform_sQ3sofYI'
+```
+
+- id 形如 `transform_XXXXXXXX`，**前缀、字符集、长度都严格校验**：`getConfigById` 是按 key 直读的，不限制前缀就能用它读走别人存的 base config。
+- 非法 id → 400，不存在/已过期 → 400。
+- 单份 spec 上限 256 KB。
+- 三个端点（`/clash`、`/singbox`、`/surge`）都支持 `transformId`；`transform` 与 `transformId` 同时给时前者优先。
+
+## 规则集托管：/ruleset
+
+自定义规则集不必依赖第三方 CDN：
+
+```bash
+curl -X POST https://sub.example.com/ruleset \
+  -H 'content-type: application/json' \
+  -d '{"name":"corp","behavior":"domain","payload":["+.corp.example.com","intranet.example.com"]}'
+# → {"rulesetId":"ruleset_xxx","url":"/ruleset/ruleset_xxx",
+#    "provider":{"type":"http","behavior":"domain","format":"yaml",...}}
+```
+
+把返回的 `provider` 放进 transform 的 `rule-providers`，再用 `RULE-SET,corp,DIRECT` 引用即可。引擎会把 spec 里声明的 provider 登记为已知规则集，因此不会被「未知规则集」剪枝。
+
+`GET /ruleset/:id` 输出 mihomo 的 classic payload 形式（`behavior: domain` 与 `ipcidr` 通用）：
+
+```yaml
+payload:
+  - "+.corp.example.com"
+  - "intranet.example.com"
+```
+
 ## 限制
 
 - `/xray` 输出的是分享链接列表，没有规则/分组可改，带 `transform` 返回 400。
-- `rule-providers` 段仅 Clash 生效，规则集文件仍需自行托管。
+- `rule-providers` 段仅 Clash 生效；sing-box 的 `rule_set` 由它自己的生成逻辑维护。
+- `/ruleset` 只存文本（域名 / CIDR 列表），不生成 `.mrs` 二进制，也不校验条目语义。
 - 引擎不下载、不校验规则集内容，只保证引用关系自洽。

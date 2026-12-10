@@ -197,3 +197,14 @@ describe('surge adapter', () => {
 		expect(warnings.length).toBeGreaterThan(0);
 	});
 });
+
+describe('rule providers', () => {
+	it('keeps rules that reference a rule-set declared in the same spec', () => {
+		const { config } = applyTransform(clashFixture(), {
+			'rule-providers': { corp: { type: 'http', behavior: 'domain', format: 'yaml', url: 'https://example/ruleset/corp.yaml', path: './rules/corp.yaml', interval: 86400 } },
+			rules: { prepend: ['RULE-SET,corp,DIRECT'] }
+		}, 'clash');
+		expect(config.rules[0]).toBe('RULE-SET,corp,DIRECT');
+		expect(config['rule-providers'].corp.url).toBe('https://example/ruleset/corp.yaml');
+	});
+});

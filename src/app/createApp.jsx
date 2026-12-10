@@ -14,7 +14,7 @@ import { encodeBase64, tryDecodeSubscriptionLines } from '../utils.js';
 import { APP_NAME, APP_SUBTITLE } from '../constants.js';
 import { ShortLinkService } from '../services/shortLinkService.js';
 import { ConfigStorageService } from '../services/configStorageService.js';
-import { ServiceError, MissingDependencyError } from '../services/errors.js';
+import { ServiceError, MissingDependencyError, InvalidPayloadError } from '../services/errors.js';
 import { normalizeRuntime } from '../runtime/runtimeConfig.js';
 import { PREDEFINED_RULE_SETS, SING_BOX_CONFIG, SING_BOX_CONFIG_V1_11, generateSubconverterConfig } from '../config/index.js';
 
@@ -86,7 +86,7 @@ export function createApp(bindings = {}) {
             const configId = c.req.query('configId');
             const lang = c.get('lang');
 
-            const transformSpec = parseJsonObject(c.req.query('transform'));
+            const transformSpec = await resolveTransformSpec(c, services);
             const requestedSingboxVersion = c.req.query('singbox_version') || c.req.query('sb_version') || c.req.query('sb_ver');
             const requestUserAgent = getRequestHeader(c.req, 'User-Agent');
             const singboxConfigVersion = resolveSingboxConfigVersion(requestedSingboxVersion, requestUserAgent);
@@ -166,7 +166,7 @@ export function createApp(bindings = {}) {
                 externalUiDownloadUrl,
                 includeAutoSelect
             );
-            const transformSpec = parseJsonObject(c.req.query('transform'));
+            const transformSpec = await resolveTransformSpec(c, services);
             builder.transformSpec = transformSpec;
             await builder.build();
             const userinfo = builder.getSubscriptionUserinfo();
@@ -205,7 +205,7 @@ export function createApp(bindings = {}) {
                 baseConfig = await storage.getConfigById(configId);
             }
 
-            const transformSpec = parseJsonObject(c.req.query('transform'));
+            const transformSpec = await resolveTransformSpec(c, services);
             const builder = new SurgeConfigBuilder(
                 config,
                 selectedRules,
@@ -392,6 +392,78 @@ export function createApp(bindings = {}) {
         }
     });
 
+    // Hosts a rule set so a generated config can point rule-providers at this
+    // instance instead of relying on a third-party CDN.
+    app.post('/ruleset', async (c) => {
+        try {
+            const body = await c.req.json().catch(() => null);
+            const payload = Array.isArray(body) ? body : body && body.payload;
+            if (!Array.isArray(payload) || payload.length === 0) {
+                return c.json({ error: 'payload must be a non-empty array of domain or CIDR strings' }, 400);
+            }
+            const behavior = body && body.behavior === 'ipcidr' ? 'ipcidr' : 'domain';
+            const storage = requireConfigStorage(services.configStorage);
+            const rulesetId = await storage.saveConfig('ruleset', {
+                behavior: behavior,
+                name: (body && body.name) || '',
+                payload: payload.map(function (item) { return String(item).trim(); }).filter(Boolean)
+            });
+            return c.json({
+                rulesetId: rulesetId,
+                url: '/ruleset/' + rulesetId,
+                provider: {
+                    type: 'http',
+                    behavior: behavior,
+                    format: 'yaml',
+                    url: '/ruleset/' + rulesetId,
+                    path: './rules/' + rulesetId + '.yaml',
+                    interval: 86400
+                }
+            }, 201);
+        } catch (error) {
+            return handleError(c, error, runtime.logger);
+        }
+    });
+
+    app.get('/ruleset/:id', async (c) => {
+        try {
+            const id = c.req.param('id');
+            if (!RULESET_ID_RE.test(id)) return c.text('not found', 404);
+            const storage = requireConfigStorage(services.configStorage);
+            const stored = await storage.getConfigById(id);
+            if (!stored || !Array.isArray(stored.payload)) return c.text('not found', 404);
+            // Emit the classic payload form, which mihomo accepts for
+            // behavior: domain and behavior: ipcidr alike.
+            const body = ['payload:'].concat(stored.payload.map(function (item) {
+                return '  - ' + JSON.stringify(String(item));
+            })).join('\n') + '\n';
+            return c.text(body, 200, { 'Content-Type': 'text/yaml; charset=utf-8' });
+        } catch (error) {
+            return handleError(c, error, runtime.logger);
+        }
+    });
+
+    // Stores a transform spec and hands back an id, so clients never have to put
+    // a long JSON blob in the subscription URL.
+    app.post('/transform', async (c) => {
+        try {
+            const body = await c.req.json().catch(() => null);
+            const spec = body && typeof body === 'object' && body.spec !== undefined ? body.spec : body;
+            if (!spec || typeof spec !== 'object' || Array.isArray(spec)) {
+                return c.json({ error: 'body must be a transform spec object' }, 400);
+            }
+            const serialized = JSON.stringify(spec);
+            if (serialized.length > TRANSFORM_SPEC_LIMIT) {
+                return c.json({ error: `spec larger than ${TRANSFORM_SPEC_LIMIT} bytes` }, 413);
+            }
+            const storage = requireConfigStorage(services.configStorage);
+            const transformId = await storage.saveConfig('transform', spec);
+            return c.json({ transformId, hint: 'append &transformId=' + transformId + ' to /clash, /singbox or /surge' }, 201);
+        } catch (error) {
+            return handleError(c, error, runtime.logger);
+        }
+    });
+
     app.get('/resolve', async (c) => {
         try {
             const shortUrl = c.req.query('url');
@@ -466,6 +538,28 @@ function parseJsonArray(raw) {
     } catch {
         return [];
     }
+}
+
+// Only ids minted by POST /transform may be read: getConfigById would otherwise
+// let any caller pull another user's stored base config by guessing a key.
+const TRANSFORM_ID_RE = /^transform_[A-Za-z0-9]{6,16}$/;
+const RULESET_ID_RE = /^ruleset_[A-Za-z0-9]{6,16}$/;
+const TRANSFORM_SPEC_LIMIT = 256 * 1024;
+
+async function resolveTransformSpec(c, services) {
+    const inline = parseJsonObject(c.req.query('transform'));
+    if (inline) return inline;
+    const transformId = c.req.query('transformId');
+    if (!transformId) return null;
+    if (!TRANSFORM_ID_RE.test(transformId)) {
+        throw new InvalidPayloadError('transformId must look like transform_XXXXXXXX');
+    }
+    const storage = requireConfigStorage(services.configStorage);
+    const stored = await storage.getConfigById(transformId);
+    if (!stored || typeof stored !== 'object' || Array.isArray(stored)) {
+        throw new InvalidPayloadError('unknown or expired transformId');
+    }
+    return stored;
 }
 
 function parseJsonObject(raw) {
