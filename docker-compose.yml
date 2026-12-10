@@ -5,19 +5,32 @@ services:
     ports:
       - "8787:8787"
     environment:
-      REDIS_HOST: redis
-      REDIS_PORT: 6379
-      REDIS_KEY_PREFIX: sublink
+      # SQLite by default: one file, no extra service, survives restarts.
+      SQLITE_PATH: /data/sublink.db
       # Set to 0 to keep stored configs without automatic expiration.
       CONFIG_TTL_SECONDS: 2592000
-    depends_on:
-      - redis
+      # To use Redis instead: remove SQLITE_PATH and uncomment the block below,
+      # then start with `docker compose --profile redis up -d`.
+      # REDIS_HOST: redis
+      # REDIS_PORT: 6379
+      # REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+      # REDIS_KEY_PREFIX: sublink
+    volumes:
+      - worker-data:/data
+    restart: unless-stopped
+
+  # Optional. Only used when the redis profile is enabled and the worker is
+  # pointed at it; the shipped redis.conf has no password, so REDIS_PASSWORD
+  # must stay empty unless you add requirepass yourself.
   redis:
+    profiles: ["redis"]
     image: redis:7-alpine
     command: ["redis-server", "/usr/local/etc/redis/redis.conf"]
     volumes:
       - redis-data:/data
       - ./redis.conf:/usr/local/etc/redis/redis.conf:ro
     restart: unless-stopped
+
 volumes:
+  worker-data:
   redis-data:

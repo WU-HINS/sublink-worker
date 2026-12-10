@@ -359,10 +359,15 @@ export function createApp(bindings = {}) {
             } catch {
                 return c.text('Invalid URL parameter', 400);
             }
-            const queryString = parsedUrl.search;
+            // Subscription links only differ by query string, so storing that alone
+            // keeps the code short and lets the redirect keep the caller's origin.
+            // Anything else is a real URL and has to be stored whole, otherwise
+            // /c/<code> would resolve to a path that never existed.
+            const isSubscriptionEndpoint = /^\/(clash|singbox|surge|xray)$/.test(parsedUrl.pathname);
+            const payload = isSubscriptionEndpoint ? parsedUrl.search : parsedUrl.href;
 
             const shortLinks = requireShortLinkService(services.shortLinks);
-            const code = await shortLinks.createShortLink(queryString, shortCode);
+            const code = await shortLinks.createShortLink(payload, shortCode);
             return c.text(code);
         } catch (error) {
             return handleError(c, error, runtime.logger);
@@ -380,7 +385,10 @@ export function createApp(bindings = {}) {
             if (!originalParam) return c.text('Short URL not found', 404);
 
             const url = new URL(c.req.url);
-            return c.redirect(`${url.origin}/${prefix}${originalParam}`);
+            const target = /^https?:\/\//i.test(originalParam)
+                ? originalParam
+                : `${url.origin}/${prefix}${originalParam}`;
+            return c.redirect(target);
         } catch (error) {
             return handleError(c, error, runtime.logger);
         }

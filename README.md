@@ -27,7 +27,19 @@
 - **Node.js**: `npm run build:node && node dist/node-server.cjs`
 - **Vercel**: `vercel deploy` (configure KV in project settings)
 - **Docker**: `docker build -t sublink-worker .`
-- **Docker Compose**: `docker compose up -d` (includes Redis)
+- **Docker Compose**: `docker compose up -d` (SQLite file, no extra service)
+
+### Storage
+
+Short links, stored base configs, transform specs and hosted rule sets all live in one KV store. Three options, first match wins:
+
+| Setting | Backend | Notes |
+|---|---|---|
+| `SQLITE_PATH=/data/sublink.db` | SQLite file | Node >= 22.5; nothing else to run. Used by the compose file. |
+| `REDIS_URL`, or `REDIS_HOST`+`REDIS_PORT` (+ `REDIS_USERNAME` / `REDIS_PASSWORD` / `REDIS_TLS`) | Redis | `NOAUTH Authentication required` means the server has `requirepass` set but `REDIS_PASSWORD` is empty. |
+| neither | memory | Works, but short links and stored configs vanish on restart. |
+
+The first log line reports the winner: `[sublink] storage: sqlite (/data/sublink.db)`.
 
 ## ✨ Features
 

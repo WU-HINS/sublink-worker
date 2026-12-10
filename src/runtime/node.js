@@ -3,10 +3,15 @@ import { createFileAssetFetcher } from '../adapters/assets/fileAssetFetcher.js';
 import { UpstashKVAdapter } from '../adapters/kv/upstashKv.js';
 import { MemoryKVAdapter } from '../adapters/kv/memoryKv.js';
 import { RedisKVAdapter } from '../adapters/kv/redisKv.js';
+import { SqliteKVAdapter } from '../adapters/kv/sqliteKv.js';
 
 export function createNodeRuntime(env = process.env) {
+    const kv = resolveKv(env);
+    if (!env.SUBLINK_QUIET) {
+        console.info('[sublink] storage:', describeKv(kv));
+    }
     return {
-        kv: resolveKv(env),
+        kv: kv,
         assetFetcher: createFileAssetFetcher(env.STATIC_DIR || 'public'),
         logger: console,
         config: {
@@ -16,7 +21,24 @@ export function createNodeRuntime(env = process.env) {
     };
 }
 
+// Storage selection is the first thing to check when an operator hits an auth
+// or persistence problem, so say it out loud instead of failing silently.
+function describeKv(adapter) {
+    if (!adapter) return 'none (short links and stored configs are disabled)';
+    const name = adapter.constructor && adapter.constructor.name ? adapter.constructor.name : 'unknown';
+    if (name === 'SqliteKVAdapter' && adapter.path) return 'sqlite (' + adapter.path + ')';
+    if (name === 'RedisKVAdapter') return 'redis';
+    if (name === 'UpstashKVAdapter') return 'upstash';
+    return name;
+}
+
 function resolveKv(env) {
+    // Explicit wins: a deployment that sets SQLITE_PATH wants a file, not a
+    // network hop, even if REDIS_* happens to be present in the environment.
+    const sqliteAdapter = createSqliteAdapter(env);
+    if (sqliteAdapter) {
+        return sqliteAdapter;
+    }
     const redisAdapter = createRedisAdapter(env);
     if (redisAdapter) {
         return redisAdapter;
@@ -31,6 +53,16 @@ function resolveKv(env) {
         return null;
     }
     return new MemoryKVAdapter();
+}
+
+function createSqliteAdapter(env) {
+    const explicit = env.SQLITE_PATH;
+    const byFlag = String(env.STORAGE || '').toLowerCase() === 'sqlite';
+    if (!explicit && !byFlag) return null;
+    return new SqliteKVAdapter({
+        path: explicit || env.SQLITE_DEFAULT_PATH || 'data/sublink.db',
+        table: env.SQLITE_TABLE || 'kv'
+    });
 }
 
 function createRedisAdapter(env) {
