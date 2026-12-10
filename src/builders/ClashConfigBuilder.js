@@ -725,7 +725,7 @@ export class ClashConfigBuilder extends BaseConfigBuilder {
         // Transform runs on the finished object: rules, groups and providers
         // are all final here, so the engine never has to guess builder state.
         if (this.transformSpec) {
-            const result = applyTransform(this.config, this.transformSpec);
+            const result = applyTransform(this.config, this.transformSpec, 'clash');
             this.config = result.config;
             this.transformWarnings = result.warnings;
         }

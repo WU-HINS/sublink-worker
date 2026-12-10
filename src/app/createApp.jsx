@@ -86,6 +86,7 @@ export function createApp(bindings = {}) {
             const configId = c.req.query('configId');
             const lang = c.get('lang');
 
+            const transformSpec = parseJsonObject(c.req.query('transform'));
             const requestedSingboxVersion = c.req.query('singbox_version') || c.req.query('sb_version') || c.req.query('sb_ver');
             const requestUserAgent = getRequestHeader(c.req, 'User-Agent');
             const singboxConfigVersion = resolveSingboxConfigVersion(requestedSingboxVersion, requestUserAgent);
@@ -113,10 +114,14 @@ export function createApp(bindings = {}) {
                 singboxConfigVersion,
                 includeAutoSelect
             );
+            builder.transformSpec = transformSpec;
             await builder.build();
             const userinfo = builder.getSubscriptionUserinfo();
             if (userinfo) {
                 c.header('subscription-userinfo', userinfo);
+            }
+            if (builder.transformWarnings && builder.transformWarnings.length) {
+                c.header('x-transform-warnings', String(builder.transformWarnings.length));
             }
             return c.json(builder.config);
         } catch (error) {
@@ -183,6 +188,11 @@ export function createApp(bindings = {}) {
             const config = c.req.query('config');
             if (!config) {
                 return c.text('Missing config parameter', 400);
+            }
+            // No Surge adapter yet; failing loudly beats silently returning an
+            // untransformed config the caller believes was rewritten.
+            if (c.req.query('transform')) {
+                return c.text('transform is not supported for target=surge', 400);
             }
 
             const selectedRules = parseSelectedRules(c.req.query('selectedRules'));
@@ -269,6 +279,9 @@ export function createApp(bindings = {}) {
         const inputString = c.req.query('config');
         if (!inputString) {
             return c.text('Missing config parameter', 400);
+        }
+        if (c.req.query('transform')) {
+            return c.text('transform is not supported for target=xray', 400);
         }
 
         const proxylist = inputString.split('\n');

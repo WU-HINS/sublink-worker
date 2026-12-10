@@ -1,12 +1,12 @@
 /**
- * Multi-dimensional regrouping.
+ * Multi-dimensional regrouping, target-agnostic.
  *
  * A dimension is a function from proxy to label (region / protocol / tier).
  * Leaf groups are the product of the configured dimensions; parent groups are
  * authored templates whose members reference those leaves.
  *
- * Names are de-duplicated with a numeric suffix instead of being overwritten:
- * losing a group silently breaks every rule that points at it.
+ * Output groups carry { name, type, members, options } so an adapter can
+ * serialize them without knowing which client produced them.
  */
 
 import { classify } from './proxies.js';
@@ -19,9 +19,9 @@ export function buildGroups(proxies, spec, existing) {
 	const dimensions = normalizeDimensions(options.dimensions);
 	const leaves = dimensions.length ? buildLeaves(proxies, dimensions, options) : [];
 	const leafNames = leaves.map(function (leaf) { return leaf.name; });
-	// Leaves carry their dimension values for axis lookups; only the public
-	// { name, type, proxies } shape may reach the serialized config.
-	const publicLeaves = leaves.map(function (leaf) { return { name: leaf.name, type: leaf.type, proxies: leaf.proxies }; });
+	const publicLeaves = leaves.map(function (leaf) {
+		return { name: leaf.name, type: leaf.type, members: leaf.members.slice(), options: {} };
+	});
 	const allNames = (proxies || []).map(function (proxy) { return proxy.name; });
 
 	const templateGroups = (options.templates || []).map(function (template) {
@@ -35,18 +35,18 @@ export function buildGroups(proxies, spec, existing) {
 			},
 			existing: (existing || []).map(function (group) { return group.name; })
 		});
-		const group = { name: template.name, type: template.type || 'select', proxies: members };
-		if (group.type === 'url-test' || group.type === 'fallback' || group.type === 'load-balance') {
-			group.url = template.url || 'http://www.gstatic.com/generate_204';
-			group.interval = Number.isFinite(template.interval) ? template.interval : 300;
-			if (Number.isFinite(template.tolerance)) group.tolerance = template.tolerance;
+		const type = template.type || 'select';
+		const groupOptions = {};
+		if (type === 'url-test' || type === 'fallback' || type === 'load-balance') {
+			groupOptions.url = template.url || 'http://www.gstatic.com/generate_204';
+			groupOptions.interval = Number.isFinite(template.interval) ? template.interval : 300;
+			if (Number.isFinite(template.tolerance)) groupOptions.tolerance = template.tolerance;
 		}
-		if (Array.isArray(template.use) && template.use.length) group.use = template.use;
-		return group;
+		if (Array.isArray(template.use) && template.use.length) groupOptions.use = template.use;
+		return { name: template.name, type: type, members: members, options: groupOptions };
 	});
 
-	const ordered = templateGroups.concat(publicLeaves);
-	return uniquifyGroups(ordered);
+	return uniquifyGroups(templateGroups.concat(publicLeaves));
 }
 
 function normalizeDimensions(dimensions) {
@@ -80,17 +80,16 @@ function buildLeaves(proxies, dimensions, options) {
 			return meta.tier || '无倍率';
 		});
 		const key = values.join('|') + '::' + name;
-		if (!buckets.has(key)) buckets.set(key, { name: name, type: type, proxies: [], order: values });
-		buckets.get(key).proxies.push(proxy.name);
+		if (!buckets.has(key)) buckets.set(key, { name: name, type: type, members: [], order: values });
+		buckets.get(key).members.push(proxy.name);
 	}
 
 	return [...buckets.values()]
-		.filter(function (bucket) { return bucket.proxies.length > 0; })
+		.filter(function (bucket) { return bucket.members.length > 0; })
 		.sort(function (left, right) {
 			const byOrder = String(left.order[0]).localeCompare(String(right.order[0]), 'zh-Hans-CN');
 			return byOrder !== 0 ? byOrder : left.name.localeCompare(right.name);
-		})
-		.map(function (bucket) { return { name: bucket.name, type: bucket.type, proxies: bucket.proxies, order: bucket.order }; });
+		});
 }
 
 function resolveMembers(members, context) {
@@ -138,8 +137,8 @@ function uniquifyGroups(groups) {
 			name = name + ' ' + suffix;
 		}
 		seen.add(name);
-		const members = (group.proxies || []).filter(function (member) { return member && member !== name; });
-		out.push(Object.assign({}, group, { name: name, proxies: [...new Set(members)] }));
+		const members = group.members.filter(function (member) { return member && member !== name; });
+		out.push({ name: name, type: group.type, members: [...new Set(members)], options: group.options || {} });
 	}
 	return out;
 }

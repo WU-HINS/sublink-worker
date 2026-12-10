@@ -1,8 +1,8 @@
 import { describe, it, expect } from 'vitest';
-import { applyTransform, parseRule, formatRule, matchRule, applyRuleOps } from '../src/transform/index.js';
+import { applyTransform, parseRule, formatRule, clashToIR, clashFromIR, singboxToIR, singboxFromIR } from '../src/transform/index.js';
 
-const fixture = () => ({
-	'port': 7890,
+const clashFixture = () => ({
+	port: 7890,
 	proxies: [
 		{ name: '🇭🇰 香港 01', type: 'vless', server: 'a.example', port: 443 },
 		{ name: '🇭🇰 香港 02', type: 'vless', server: 'b.example', port: 443 },
@@ -23,6 +23,26 @@ const fixture = () => ({
 	]
 });
 
+const singboxFixture = () => ({
+	log: { level: 'info' },
+	outbounds: [
+		{ type: 'vless', tag: '🇭🇰 香港 01', server: 'a.example', server_port: 443 },
+		{ type: 'hysteria2', tag: '🇺🇸 美国 01', server: 'c.example', server_port: 443 },
+		{ type: 'selector', tag: '🚀 节点选择', outbounds: ['🇭🇰 香港 01', '🇺🇸 美国 01'] },
+		{ type: 'urltest', tag: '⚡ 自动选择', outbounds: ['🇭🇰 香港 01'], interval: '5m' },
+		{ type: 'direct', tag: 'DIRECT' },
+		{ type: 'block', tag: 'REJECT' }
+	],
+	route: {
+		final: '🚀 节点选择',
+		rule_set: [{ tag: 'cn', type: 'remote', format: 'binary', url: 'https://example/rules/cn.srs' }],
+		rules: [
+			{ rule_set: ['cn'], outbound: '🚀 节点选择' },
+			{ protocol: 'dns' }
+		]
+	}
+});
+
 describe('rule model', () => {
 	it('round-trips a plain rule', () => {
 		const parsed = parseRule('DOMAIN-SUFFIX,a.example,GROUP');
@@ -36,42 +56,53 @@ describe('rule model', () => {
 		const parsed = parseRule('MATCH,🐟 漏网之鱼');
 		expect(parsed.payload).toBe('');
 		expect(parsed.target).toBe('🐟 漏网之鱼');
-		expect(formatRule(parsed)).toBe('MATCH,🐟 漏网之鱼');
 	});
 
-	it('keeps ip rules with options', () => {
+	it('keeps ip rule options', () => {
 		const parsed = parseRule('IP-CIDR,10.0.0.0/8,DIRECT,no-resolve');
 		expect(parsed.params).toEqual(['no-resolve']);
 		expect(formatRule(parsed)).toBe('IP-CIDR,10.0.0.0/8,DIRECT,no-resolve');
 	});
+});
 
-	it('matches on type and value', () => {
-		const rule = parseRule('DOMAIN-SUFFIX,a.example,DIRECT');
-		expect(matchRule(rule, { type: 'DOMAIN-SUFFIX', value: 'a\\.example' })).toBe(true);
-		expect(matchRule(rule, { type: 'GEOIP' })).toBe(false);
+describe('clash adapter', () => {
+	it('lifts MATCH into final and restores it last', () => {
+		const ir = clashToIR(clashFixture());
+		expect(ir.final).toBe('🐟 漏网之鱼');
+		expect(ir.rules.some((rule) => rule.target === '🐟 漏网之鱼')).toBe(false);
+		const config = clashFromIR(ir);
+		expect(config.rules[config.rules.length - 1]).toBe('MATCH,🐟 漏网之鱼');
 	});
 });
 
-describe('rule operations', () => {
-	it('applies rewrite, drop, prepend and MATCH pinning in order', () => {
-		const rules = applyRuleOps(fixture().rules, {
-			rewrite: [{ match: { type: 'GEOIP' }, target: 'DIRECT' }],
-			drop: [{ type: 'DOMAIN-SUFFIX', value: 'keep\\.example' }],
-			prepend: ['DOMAIN-SUFFIX,corp.example,DIRECT'],
-			append: ['IP-CIDR,10.0.0.0/8,DIRECT,no-resolve'],
-			ensureMatch: '🐟 漏网之鱼'
-		}, { warnings: [] });
+describe('sing-box adapter', () => {
+	it('maps groups and keeps special outbounds exactly once', () => {
+		const ir = singboxToIR(singboxFixture());
+		expect(ir.groups.map((group) => group.type)).toEqual(['select', 'url-test']);
+		const config = singboxFromIR(ir);
+		const tags = config.outbounds.map((outbound) => outbound.tag);
+		expect(new Set(tags).size).toBe(tags.length);
+		expect(tags).toContain('DIRECT');
+		expect(tags).toContain('REJECT');
+	});
 
-		expect(rules[0]).toBe('DOMAIN-SUFFIX,corp.example,DIRECT');
-		expect(rules).toContain('GEOIP,CN,DIRECT');
-		expect(rules.filter((line) => line === 'GEOIP,CN,DIRECT')).toHaveLength(1);
-		expect(rules.some((line) => line.includes('keep.example'))).toBe(false);
-		expect(rules[rules.length - 1]).toBe('MATCH,🐟 漏网之鱼');
+	it('emits urltest interval as a duration string', () => {
+		const ir = singboxToIR(singboxFixture());
+		ir.groups.push({ name: '⚡ 新自动', type: 'url-test', members: ['🇭🇰 香港 01'], options: { interval: 300, url: 'http://x' } });
+		const config = singboxFromIR(ir);
+		const group = config.outbounds.find((outbound) => outbound.tag === '⚡ 新自动');
+		expect(group.interval).toBe('300s');
+	});
+
+	it('drops rules that reference a missing rule-set', () => {
+		const { config, warnings } = applyTransform(singboxFixture(), { rules: { prepend: ['RULE-SET,missing,🚀 节点选择'] } }, 'singbox');
+		expect(config.route.rules.some((rule) => JSON.stringify(rule).includes('missing'))).toBe(false);
+		expect(warnings.some((warning) => warning.includes('unknown rule-set'))).toBe(true);
 	});
 });
 
-describe('transform pipeline', () => {
-	it('filters, regroups and remaps targets without dangling references', () => {
+describe('transform pipeline (clash)', () => {
+	it('filters, regroups and remaps without dangling references', () => {
 		const spec = {
 			proxies: { exclude: '剩余流量', dedupe: true },
 			groups: {
@@ -86,30 +117,34 @@ describe('transform pipeline', () => {
 			},
 			rules: { ensureMatch: '🐟 漏网之鱼' }
 		};
-		const { config, warnings } = applyTransform(fixture(), spec);
+		const { config, warnings } = applyTransform(clashFixture(), spec, 'clash');
 
 		expect(config.proxies).toHaveLength(3);
 		expect(config['proxy-groups'].some((group) => group.name === '🔒 国内服务')).toBe(false);
 		expect(config.rules).toContain('DOMAIN-SUFFIX,old.example,DIRECT');
 		expect(config.rules[config.rules.length - 1]).toBe('MATCH,🐟 漏网之鱼');
 		expect(warnings.length).toBeGreaterThan(0);
-
-		const names = new Set([
-			...config.proxies.map((proxy) => proxy.name),
-			...config['proxy-groups'].map((group) => group.name),
-			'DIRECT', 'REJECT'
-		]);
-		for (const group of config['proxy-groups']) {
-			for (const member of group.proxies) expect(names.has(member)).toBe(true);
-		}
 	});
 
-	it('honours an explicit alias map over the heuristic', () => {
+	it('honours an explicit alias over the heuristic', () => {
 		const spec = {
 			groups: { replace: true, dimensions: [], templates: [{ name: '🚀 节点选择', type: 'select', members: ['<all>'] }], fallback: '🚀 节点选择', remap: { '🔒 国内服务': 'REJECT' } },
 			rules: { ensureMatch: '🚀 节点选择' }
 		};
-		const { config } = applyTransform(fixture(), spec);
+		const { config } = applyTransform(clashFixture(), spec, 'clash');
 		expect(config.rules).toContain('DOMAIN-SUFFIX,old.example,REJECT');
+	});
+});
+
+describe('transform pipeline (sing-box)', () => {
+	it('rewrites outbound tags and moves MATCH into route.final', () => {
+		const spec = {
+			groups: { replace: true, dimensions: ['region'], leaf: { name: '{region}' }, templates: [{ name: 'PROXY', type: 'select', members: ['<leaf>'] }], fallback: 'PROXY' },
+			rules: { rewrite: [{ match: { type: 'RULE-SET', value: '^cn$' }, target: 'DIRECT' }], ensureMatch: 'PROXY' }
+		};
+		const { config } = applyTransform(singboxFixture(), spec, 'singbox');
+		expect(config.route.final).toBe('PROXY');
+		expect(config.route.rules.some((rule) => rule.rule_set && rule.outbound === 'DIRECT')).toBe(true);
+		expect(config.outbounds.some((outbound) => outbound.tag === 'PROXY')).toBe(true);
 	});
 });

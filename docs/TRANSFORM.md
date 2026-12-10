@@ -6,45 +6,53 @@
 2. **源里有规则但不能改**——机场的 `rules` 是别人的，想加一条内网直连只能整份重写；
 3. **组结构不可控**——节点名由机场决定，想按「地区 × 协议 × 倍率」重新编组只能手工抄。
 
-转换引擎在**成品配置对象**上做后处理，不碰解析、不碰协议，因此对任何输入格式都成立。
+转换引擎把这三种操作抽成一个与目标客户端无关的管线。
 
-## 设计
-
-管线固定五阶段，顺序不可调（后一阶段依赖前一阶段的产物）：
+## 架构
 
 ```
-proxies → groups → rules → rule-providers → 引用校验
+客户端配置 --toIR--> IR --(规则 / 分组 / 节点)--> IR --fromIR--> 客户端配置
 ```
 
-- **proxies**：按正则过滤、重命名、结构化去重（只差标签的节点视为同一端点）
-- **groups**：多维重组，叶子组由维度笛卡尔积生成，父组由模板声明
-- **rules**：重写 → 丢弃 → 目标重映射 → 前置/追加 → 去重 → 钉住 MATCH
-- **rule-providers**：浅合并，已有键不被覆盖
-- **引用校验**：删除悬空引用；规则指向不存在的组时按语义兜底，绝不静默留下死引用
+IR 里只有三样东西：
+
+- `proxies`：`{ name, type, raw }`
+- `groups`：`{ name, type, members, options }`
+- `rules`：`{ terms: [{type, value}], target, params }`，外加 `final`（不是规则，而是收口目标）
+
+`MATCH` 被单独建模成 `final`：Clash/Surge 里它是一条规则，sing-box 里它是 `route.final`，放进规则列表就必然要为目标做特例，抽出来两边都干净。
+
+规则手术因此只写一遍，各目标只负责方言：
+
+| 目标 | 规则形态 | 分组形态 | 收口 |
+|---|---|---|---|
+| Clash / mihomo | 字符串 `TYPE,payload,target` | `proxy-groups` | 末尾 `MATCH,target` |
+| sing-box | 对象 `{domain_suffix:[…], outbound}` | `outbounds` 里的 selector / urltest | `route.final` |
 
 ## 参数
 
-`GET /clash?...&transform=<URL 编码的 JSON>`
+`GET /clash?...&transform=<URL 编码 JSON>`
+`GET /singbox?...&transform=<URL 编码 JSON>`
 
 | 段 | 字段 | 说明 |
 |---|---|---|
 | `proxies` | `include` / `exclude` | 正则，作用于节点名 |
-| | `rename` | `[{match, replace}]`，正则替换 |
-| | `dedupe` | 结构化去重，默认关闭 |
-| `groups` | `replace` | `true` 时用生成结果整体替换原组 |
-| | `dimensions` | `region` / `protocol` / `tier` 的任意组合 |
-| | `leaf.name` | 叶子组命名模板，支持 `{region}` `{protocol}` `{tier}` |
+| | `rename` | `[{match, replace}]` |
+| | `dedupe` | 结构化去重 |
+| `groups` | `replace` | `true` 时整体替换原组 |
+| | `dimensions` | `region` / `protocol` / `tier` 任意组合 |
+| | `leaf.name` | 叶子组命名，支持 `{region}` `{protocol}` `{tier}` |
 | | `templates` | 父组；`members` 支持 `<all>` `<leaf>` `<existing>` `<region:HK>` `<protocol:vless>` |
-| | `fallback` | 规则目标悬空时的兜底组 |
-| | `remap` | 旧组名 → 新目标 的显式别名，优先级最高 |
-| `rules` | `prepend` / `append` | 规则字符串数组 |
-| | `rewrite` | `[{match:{type,value,target,raw}, target?, params?}]` |
+| | `fallback` | 目标悬空时的兜底组 |
+| | `remap` | 旧名 → 新目标的显式别名 |
+| `rules` | `prepend` / `append` | Clash 方言字符串，内部统一转换 |
+| | `rewrite` | `[{match:{type,value,target}, target?, params?}]` |
 | | `drop` | 同 matcher 结构 |
 | | `dedupe` | 默认开启 |
-| | `ensureMatch` | 把 `MATCH` 钉到最后一行的目标 |
-| `rule-providers` | — | 浅合并进 `rule-providers` |
+| | `ensureMatch` | 收口目标（Clash 写 MATCH，sing-box 写 route.final） |
+| `rule-providers` | — | 仅 Clash：浅合并，并登记为已知规则集 |
 
-`match` 的每个字段都是正则（`type` 可传数组），因此 `value` 写 `\\.example\\.com$` 这类锚点最稳。
+`match` 的每个字段都是正则，`type` 可传数组。
 
 ## 示例
 
@@ -57,43 +65,59 @@ proxies → groups → rules → rule-providers → 引用校验
     "leaf": { "name": "{region} · {protocol}" },
     "templates": [
       { "name": "🚀 节点选择", "type": "select", "members": ["<leaf>", "DIRECT"] },
-      { "name": "⚡ 自动选择", "type": "url-test", "members": ["<all>"], "interval": 300 },
-      { "name": "🐟 漏网之鱼", "type": "select", "members": ["🚀 节点选择", "DIRECT"] }
+      { "name": "⚡ 自动选择", "type": "url-test", "members": ["<all>"], "interval": 300 }
     ],
     "fallback": "🚀 节点选择"
   },
   "rules": {
     "prepend": ["DOMAIN-SUFFIX,corp.example.com,DIRECT"],
-    "append": ["IP-CIDR,10.0.0.0/8,DIRECT,no-resolve"],
-    "rewrite": [{ "match": { "type": "GEOIP", "value": "^CN$" }, "target": "DIRECT" }],
-    "ensureMatch": "🐟 漏网之鱼"
+    "append":  ["IP-CIDR,10.0.0.0/8,DIRECT,no-resolve"],
+    "ensureMatch": "🚀 节点选择"
   }
 }
 ```
 
-生成的组：
+同一份 spec 打到 `/clash` 与 `/singbox`，输出分别是：
 
+```yaml
+rules:
+  - DOMAIN-SUFFIX,corp.example.com,DIRECT
+  - ...
+  - IP-CIDR,10.0.0.0/8,DIRECT,no-resolve
+  - MATCH,🚀 节点选择
 ```
-🚀 节点选择 / ⚡ 自动选择 / 🐟 漏网之鱼
-HK 香港 · vless      HK 香港 · hysteria2
-US 美国 · vless      US 美国 · hysteria2
-...
+
+```json
+{ "route": { "final": "🚀 节点选择", "rules": [
+    { "domain_suffix": ["corp.example.com"], "outbound": "DIRECT" },
+    { "ip_cidr": ["10.0.0.0/8"], "outbound": "DIRECT" } ] } }
 ```
 
 ## 目标重映射
 
-`groups.replace: true` 之后旧组名全部消失，原规则会指向不存在的组。引擎按下面顺序处理：
+`groups.replace: true` 之后旧组名消失，原规则会指向不存在的组。处理顺序：
 
-1. 仍存在的目标 → 原样保留；
-2. `groups.remap` 显式别名 → 使用；
+1. 仍存在 → 保留；
+2. `groups.remap` 显式别名；
 3. 名字含 `拦截/广告/block/reject` → `REJECT`；
 4. 名字含 `直连/国内/local/私有/china/cn` → `DIRECT`；
-5. 其余 → `groups.fallback`。
+5. 否则 → `groups.fallback`。
 
-第 3、4 条不是装饰：整份替换组后若把「国内服务」一律兜底到代理组，国内流量会被送进代理，属于功能性事故。
+第 3、4 条不是装饰：整份替换后把「国内服务」一律兜底到代理组，等于把国内流量全送进代理，属于功能性事故。
+
+## 目标方言差异（已处理）
+
+| 差异 | 处理 |
+|---|---|
+| sing-box `urltest.interval` 只接受时长字符串 | 数字秒自动转 `"300s"` |
+| sing-box 没有保留名 `DIRECT`/`REJECT` | 按 outbound `type: direct/block` 的 tag 解析 |
+| sing-box group 与 proxy 同处 `outbounds` | 往返时按 `type` 分流，特殊 outbound 只保留一份 |
+| 重复 tag 会让 sing-box 拒绝启动 | 去重并计数告警 |
+| sing-box 规则集必须事先声明 | 引用未声明的 `RULE-SET` 直接丢弃并告警 |
+| Clash `no-resolve` 在 sing-box 无对应 | 丢弃参数（sing-box 自行决定解析） |
 
 ## 限制
 
-- 目前仅接入 `target=clash`；sing-box 的规则是对象而非字符串，需要独立适配器。
-- `rule-providers` 只合并不生成，规则集文件仍需自行托管。
-- 引擎不下载、不验证规则集内容，只保证引用关系自洽。
+- `/surge`、`/xray` 暂无适配器，带 `transform` 会返回 400 而不是静默忽略。
+- `rule-providers` 段仅 Clash 生效，规则集文件仍需自行托管。
+- 引擎不下载、不校验规则集内容，只保证引用关系自洽。

@@ -5,6 +5,7 @@ import { deepCopy, groupProxiesByCountry } from '../utils.js';
 import { addProxyWithDedup } from './helpers/proxyHelpers.js';
 import { buildSelectorMembers as buildSelectorMemberList, buildNodeSelectMembers, buildCustomRuleMembers, uniqueNames } from './helpers/groupBuilder.js';
 import { normalizeGroupName } from './helpers/groupNameUtils.js';
+import { applyTransform } from '../transform/index.js';
 
 const RULE_SET_HTTP_CLIENT_TAG = 'rule-set-download';
 const ANYTLS_OPTION_KEYS = {
@@ -705,6 +706,15 @@ export class SingboxConfigBuilder extends BaseConfigBuilder {
                 default_mode: clashMode
             };
         }
+
+        // Transform runs on the finished object so the engine never has to
+        // know how sing-box assembled outbounds or route rules.
+        if (this.transformSpec) {
+            const result = applyTransform(this.config, this.transformSpec, 'singbox');
+            this.config = result.config;
+            this.transformWarnings = result.warnings;
+        }
+
         return this.config;
     }
 }
