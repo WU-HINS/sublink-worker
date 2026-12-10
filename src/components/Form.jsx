@@ -162,7 +162,7 @@ export const Form = (props) => {
   <CustomRules t={t} />
 
   {/* Transform Engine */ }
-  <TransformSpec t={t} />
+  <TransformSpec t={t} lang={lang} />
 
     {/* General Options */ }
     <div class="bg-white dark:bg-gray-800 rounded-2xl shadow-sm border border-gray-200 dark:border-gray-700 p-6">

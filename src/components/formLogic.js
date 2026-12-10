@@ -128,6 +128,9 @@ export const formLogicFn = (t) => {
             configValidationMessage: '',
             customUA: '',
             transformSpec: '',
+            transformMode: 'form',
+            transformForm: null,
+            transformPassthrough: {},
             transformPreview: '',
             transformPreviewLoading: false,
             transformPreviewTimer: null,
@@ -168,7 +171,8 @@ export const formLogicFn = (t) => {
                 this.externalController = localStorage.getItem('externalController') || '';
                 this.externalUiDownloadUrl = localStorage.getItem('externalUiDownloadUrl') || '';
                 this.customUA = localStorage.getItem('userAgent') || '';
-                this.transformSpec = localStorage.getItem('transformSpec') || '';
+                // The form is the primary editor, so initialise it from the stored spec.
+                this.initTransformForm();
                 this.configEditor = localStorage.getItem('configEditor') || '';
                 this.configType = localStorage.getItem('configType') || 'singbox';
                 this.customShortCode = localStorage.getItem('customShortCode') || '';
@@ -398,6 +402,190 @@ export const formLogicFn = (t) => {
                     url.searchParams.delete('configId');
                 }
                 window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
+            },
+
+            defaultTransformForm() {
+                // Neutral by default: what the form does not show, the spec does
+                // not contain. The example button fills in a useful starting point.
+                return {
+                    include: '',
+                    exclude: '',
+                    dedupe: false,
+                    replace: true,
+                    dimensions: [],
+                    leafTemplate: '',
+                    mainGroup: '',
+                    autoGroup: '',
+                    fallbackGroup: '',
+                    prependText: '',
+                    appendText: '',
+                    ensureMatch: '',
+                    rewrites: [],
+                    drops: []
+                };
+            },
+
+            initTransformForm() {
+                this.transformForm = this.defaultTransformForm();
+                this.transformPassthrough = {};
+                const saved = localStorage.getItem('transformSpec') || '';
+                this.transformSpec = saved;
+                if (saved) this.syncTransformFromJson();
+            },
+
+            setTransformMode(mode) {
+                this.transformMode = mode;
+                if (mode === 'form') this.syncTransformFromJson();
+                if (mode === 'json') this.syncTransformToJson();
+            },
+
+            applyTransformPreset(name) {
+                const preset = (window.TRANSFORM_PRESETS || {})[name];
+                if (!preset) return;
+                this.transformSpec = JSON.stringify(preset, null, 2);
+                this.syncTransformFromJson();
+            },
+
+            clearTransform() {
+                this.transformSpec = '';
+                this.transformForm = this.defaultTransformForm();
+                this.transformPassthrough = {};
+            },
+
+            addTransformRewrite() {
+                this.transformForm.rewrites.push({ type: '', value: '', target: '' });
+            },
+            removeTransformRewrite(index) {
+                this.transformForm.rewrites.splice(index, 1);
+                this.syncTransformToJson();
+            },
+            addTransformDrop() {
+                this.transformForm.drops.push({ type: '', value: '' });
+            },
+            removeTransformDrop(index) {
+                this.transformForm.drops.splice(index, 1);
+                this.syncTransformToJson();
+            },
+
+            // Form is the primary editor; JSON stays as the escape hatch for keys
+            // the form does not model, which are carried through untouched.
+            syncTransformToJson() {
+                const f = this.transformForm;
+                if (!f) return;
+                const spec = JSON.parse(JSON.stringify(this.transformPassthrough || {}));
+                const lines = (text) => String(text || '').split('\n').map(function (line) { return line.trim(); }).filter(Boolean);
+
+                const proxies = {};
+                if (String(f.include || '').trim()) proxies.include = String(f.include).trim();
+                if (String(f.exclude || '').trim()) proxies.exclude = String(f.exclude).trim();
+                if (f.dedupe) proxies.dedupe = true;
+                if (Object.keys(proxies).length) spec.proxies = proxies; else delete spec.proxies;
+
+                const dimensions = (f.dimensions || []).filter(Boolean);
+                const groups = { replace: !!f.replace };
+                if (dimensions.length) {
+                    groups.dimensions = dimensions;
+                    groups.leaf = { name: String(f.leafTemplate || '').trim() || dimensions.map(function (d) { return '{' + d + '}'; }).join(' · ') };
+                }
+                const main = String(f.mainGroup || '').trim();
+                const auto = String(f.autoGroup || '').trim();
+                const fallback = String(f.fallbackGroup || '').trim();
+                const templates = [];
+                const usedNames = [];
+                if (main) {
+                    templates.push({ name: main, type: 'select', members: dimensions.length ? ['<leaf>', 'DIRECT'] : ['<all>', 'DIRECT'] });
+                    usedNames.push(main);
+                }
+                if (auto && usedNames.indexOf(auto) === -1) {
+                    templates.push({ name: auto, type: 'url-test', members: ['<all>'], interval: 300 });
+                    usedNames.push(auto);
+                }
+                // Same name twice would make the engine rename one of them and
+                // leave every rule pointing at the survivor.
+                if (fallback && usedNames.indexOf(fallback) === -1) {
+                    const members = [];
+                    if (main) members.push(main);
+                    members.push('DIRECT');
+                    templates.push({ name: fallback, type: 'select', members: members });
+                    usedNames.push(fallback);
+                }
+                if (templates.length) groups.templates = templates;
+                if (fallback) groups.fallback = fallback;
+                if (Object.keys(groups).length > 1 || dimensions.length) spec.groups = groups; else delete spec.groups;
+
+                const rules = {};
+                const prepend = lines(f.prependText);
+                const append = lines(f.appendText);
+                if (prepend.length) rules.prepend = prepend;
+                if (append.length) rules.append = append;
+                const rewrites = (f.rewrites || []).filter(function (row) { return row && String(row.type || '').trim() && String(row.target || '').trim(); });
+                if (rewrites.length) {
+                    rules.rewrite = rewrites.map(function (row) {
+                        const match = { type: String(row.type).trim() };
+                        if (String(row.value || '').trim()) match.value = String(row.value).trim();
+                        return { match: match, target: String(row.target).trim() };
+                    });
+                }
+                const drops = (f.drops || []).filter(function (row) { return row && String(row.type || '').trim(); });
+                if (drops.length) {
+                    rules.drop = drops.map(function (row) {
+                        const matcher = { type: String(row.type).trim() };
+                        if (String(row.value || '').trim()) matcher.value = String(row.value).trim();
+                        return matcher;
+                    });
+                }
+                if (String(f.ensureMatch || '').trim()) rules.ensureMatch = String(f.ensureMatch).trim();
+                if (Object.keys(rules).length) spec.rules = rules; else delete spec.rules;
+
+                this.transformSpec = Object.keys(spec).length ? JSON.stringify(spec, null, 2) : '';
+            },
+
+            syncTransformFromJson() {
+                let parsed;
+                try {
+                    parsed = JSON.parse(this.transformSpec || '{}');
+                } catch (error) {
+                    return;
+                }
+                if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return;
+
+                const f = this.defaultTransformForm();
+                const passthrough = JSON.parse(JSON.stringify(parsed));
+                delete passthrough.proxies;
+                delete passthrough.groups;
+                delete passthrough.rules;
+
+                const p = parsed.proxies || {};
+                f.include = p.include || '';
+                f.exclude = p.exclude || '';
+                f.dedupe = p.dedupe === true;
+
+                // Read the group section strictly: keeping a default that the spec
+                // did not contain would re-add it on the next form edit.
+                const g = parsed.groups || {};
+                f.replace = g.replace !== false;
+                f.dimensions = Array.isArray(g.dimensions) ? g.dimensions.slice() : [];
+                f.leafTemplate = (g.leaf && g.leaf.name) || '';
+                const selectTemplate = (g.templates || []).find(function (item) { return item.type === 'select'; });
+                const urltestTemplate = (g.templates || []).find(function (item) { return item.type === 'url-test'; });
+                f.mainGroup = selectTemplate ? selectTemplate.name : '';
+                f.autoGroup = urltestTemplate ? urltestTemplate.name : '';
+                f.fallbackGroup = g.fallback || '';
+
+                const r = parsed.rules || {};
+                f.prependText = (r.prepend || []).join('\n');
+                f.appendText = (r.append || []).join('\n');
+                f.ensureMatch = r.ensureMatch || '';
+                f.rewrites = (r.rewrite || []).map(function (item) {
+                    const match = item.match || item;
+                    return { type: match.type || '', value: match.value || '', target: item.target || (item.set && item.set.target) || '' };
+                });
+                f.drops = (r.drop || []).map(function (item) {
+                    return { type: item.type || '', value: item.value || '' };
+                });
+
+                this.transformForm = f;
+                this.transformPassthrough = passthrough;
             },
 
             // A real preview has to run the same pipeline server-side; cloning the
