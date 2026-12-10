@@ -270,12 +270,19 @@ export function parseServerInfo(serverInfo) {
 }
 
 export function parseUrlParams(url) {
-	const [, rest] = url.split('://');
+	// Split on the FIRST '://' only. Query values may legitimately contain a
+	// scheme (ech=https://doh.pub/dns-query), and the old destructuring silently
+	// truncated the tail, which also swallowed the #fragment and produced an
+	// empty node name; untagged nodes were then dropped by the builders.
+	const separator = url.indexOf('://');
+	const rest = separator === -1 ? url : url.slice(separator + 3);
 	const [addressPart, ...remainingParts] = rest.split('?');
 	const paramsPart = remainingParts.join('?');
 
 	const [paramsOnly, ...fragmentParts] = paramsPart.split('#');
-	const searchParams = new URLSearchParams(paramsOnly);
+	// '+' is a literal separator inside ECH values, not an encoded space;
+	// percent-encoding it first keeps URLSearchParams from rewriting it.
+	const searchParams = new URLSearchParams(paramsOnly.replace(/\+/g, '%2B'));
 	const params = Object.fromEntries(searchParams.entries());
 
 	let name = fragmentParts.length > 0 ? fragmentParts.join('#') : '';

@@ -161,11 +161,16 @@ export function createApp(bindings = {}) {
                 externalUiDownloadUrl,
                 includeAutoSelect
             );
+            const transformSpec = parseJsonObject(c.req.query('transform'));
+            builder.transformSpec = transformSpec;
             await builder.build();
             const userinfo = builder.getSubscriptionUserinfo();
             const headers = { 'Content-Type': 'text/yaml; charset=utf-8' };
             if (userinfo) {
                 headers['subscription-userinfo'] = userinfo;
+            }
+            if (builder.transformWarnings && builder.transformWarnings.length) {
+                headers['x-transform-warnings'] = String(builder.transformWarnings.length);
             }
             return c.text(builder.formatConfig(), 200, headers);
         } catch (error) {
@@ -443,6 +448,16 @@ function parseJsonArray(raw) {
         return Array.isArray(parsed) ? parsed : [];
     } catch {
         return [];
+    }
+}
+
+function parseJsonObject(raw) {
+    if (!raw) return null;
+    try {
+        const parsed = JSON.parse(raw);
+        return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
+    } catch {
+        return null;
     }
 }
 

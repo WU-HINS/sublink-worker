@@ -49,6 +49,7 @@ Sing-Box • Clash • Xray/V2Ray • Surge
 - Flexible API for script automation
 - Multi-language support (Chinese, English, Persian, Russian)
 - Web interface with predefined rule sets and customizable policy groups
+- Transform engine: rule rewrite/append, semantic target remap, multi-dimensional regrouping (see [docs/TRANSFORM.md](docs/TRANSFORM.md))
 
 ## 🤝 Contributing
 

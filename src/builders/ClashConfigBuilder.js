@@ -3,6 +3,7 @@ import { CLASH_CONFIG, generateRules, generateClashRuleSets, getOutbounds, PREDE
 import { BaseConfigBuilder } from './BaseConfigBuilder.js';
 import { deepCopy, groupProxiesByCountry, buildCountryNameFilter } from '../utils.js';
 import { addProxyWithDedup } from './helpers/proxyHelpers.js';
+import { applyTransform } from '../transform/index.js';
 import { buildSelectorMembers, buildNodeSelectMembers, buildCustomRuleMembers, uniqueNames } from './helpers/groupBuilder.js';
 import { emitClashRules, sanitizeClashProxyGroups } from './helpers/clashConfigUtils.js';
 import { normalizeGroupName, findGroupIndexByName } from './helpers/groupNameUtils.js';
@@ -719,6 +720,14 @@ export class ClashConfigBuilder extends BaseConfigBuilder {
             this.config['external-ui-name'] = uiName;
             this.config['external-ui-url'] = uiUrl;
             this.config['secret'] = secret;
+        }
+
+        // Transform runs on the finished object: rules, groups and providers
+        // are all final here, so the engine never has to guess builder state.
+        if (this.transformSpec) {
+            const result = applyTransform(this.config, this.transformSpec);
+            this.config = result.config;
+            this.transformWarnings = result.warnings;
         }
 
         return yaml.dump(this.config);
