@@ -134,6 +134,7 @@ export const formLogicFn = (t) => {
             customUA: '',
             transformSpec: '',
             transformMode: 'form',
+            rawMode: false,
             transformForm: null,
             transformPassthrough: {},
             transformPreview: '',
@@ -210,6 +211,8 @@ export const formLogicFn = (t) => {
                 this.$watch('externalController', val => localStorage.setItem('externalController', val));
                 this.$watch('externalUiDownloadUrl', val => localStorage.setItem('externalUiDownloadUrl', val));
                 this.$watch('customUA', val => localStorage.setItem('userAgent', val));
+                this.rawMode = localStorage.getItem('transformRawMode') === 'true';
+                this.$watch('rawMode', val => localStorage.setItem('transformRawMode', String(val)));
                 this.$watch('transformSpec', val => {
                     localStorage.setItem('transformSpec', val);
                     this.scheduleTransformPreview();
@@ -681,6 +684,8 @@ export const formLogicFn = (t) => {
                     if (configId) {
                         params.append('configId', configId);
                     }
+
+                    if (this.rawMode) params.append('raw', '1');
 
                     const queryString = params.toString();
 

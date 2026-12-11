@@ -10,7 +10,10 @@ import { SingboxConfigBuilder } from '../builders/SingboxConfigBuilder.js';
 import { ClashConfigBuilder } from '../builders/ClashConfigBuilder.js';
 import { SurgeConfigBuilder } from '../builders/SurgeConfigBuilder.js';
 import { createTranslator, resolveLanguage } from '../i18n/index.js';
+import yaml from 'js-yaml';
 import { encodeBase64, tryDecodeSubscriptionLines } from '../utils.js';
+import { applyTransform } from '../transform/index.js';
+import { fetchSubscriptionWithFormat } from '../parsers/subscription/httpSubscriptionFetcher.js';
 import { APP_NAME, APP_SUBTITLE } from '../constants.js';
 import { ShortLinkService } from '../services/shortLinkService.js';
 import { ConfigStorageService } from '../services/configStorageService.js';
@@ -151,6 +154,16 @@ export function createApp(bindings = {}) {
             if (configId?.startsWith('clash_')) {
                 const storage = requireConfigStorage(services.configStorage);
                 baseConfig = await storage.getConfigById(configId);
+            }
+
+            // Raw mode keeps the upstream config exactly as the provider ships
+            // it - its own groups and its own rule list - and runs the transform
+            // on top. Rebuilding from nodes is a different product: it drops the
+            // provider's own routing rules and returns a generated rule set.
+            if (parseBooleanFlag(c.req.query('raw'))) {
+                // Resolved here rather than reusing the later const: the raw branch
+                // returns before that declaration would be initialised.
+                return renderRawClash(c, config, await resolveTransformSpec(c, services));
             }
 
             const builder = new ClashConfigBuilder(
@@ -632,6 +645,34 @@ function parseJsonObject(raw) {
     } catch {
         return null;
     }
+}
+
+async function renderRawClash(c, config, transformSpec) {
+    const upstreamUa = c.req.query('ua') || 'clash-verge/v2.0.3';
+    const fetched = await fetchSubscriptionWithFormat(config, upstreamUa);
+    if (!fetched) {
+        return c.text('failed to fetch the upstream subscription', 502);
+    }
+    let parsed;
+    try {
+        parsed = yaml.load(fetched.content);
+    } catch (error) {
+        parsed = null;
+    }
+    if (!parsed || typeof parsed !== 'object' || (!parsed.proxies && !parsed['proxy-groups'])) {
+        // Silent fallback would hand the caller a config that looks transformed
+        // but is not; say what the upstream actually returned.
+        return c.text('raw mode needs a Clash YAML subscription; upstream returned ' + (fetched.format || 'an unknown format'), 400);
+    }
+    const result = transformSpec ? applyTransform(parsed, transformSpec, 'clash') : { config: parsed, warnings: [] };
+    const headers = { 'Content-Type': 'text/yaml; charset=utf-8' };
+    if (fetched.subscriptionUserinfo) {
+        headers['subscription-userinfo'] = fetched.subscriptionUserinfo;
+    }
+    if (result.warnings.length) {
+        headers['x-transform-warnings'] = String(result.warnings.length);
+    }
+    return c.text(yaml.dump(result.config), 200, headers);
 }
 
 function parseBooleanFlag(value) {

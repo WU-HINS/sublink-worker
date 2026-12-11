@@ -33,6 +33,8 @@ const LABELS = {
     append: '追加到末尾（每条一行）',
     ensureMatch: '兜底规则（MATCH）目标',
     dedupeRules: '去掉完全重复的规则',
+    rawMode: '保留订阅原始配置（只改规则）',
+    rawModeHint: '勾选后直接改订阅方自己的配置：它原有的分组和规则集全部保留，只应用这里的规则改动。节点选择/规则预设等参数在该模式下不生效。',
     appendOnly: '仅追加一条',
     rewrite: '规则重写',
     rewriteHint: '把命中的规则改指向另一个组',
@@ -69,6 +71,8 @@ const LABELS = {
     append: 'Append (one rule per line)',
     ensureMatch: 'MATCH target',
     dedupeRules: 'Drop exactly duplicated rules',
+    rawMode: 'Keep the provider config as-is (rules only)',
+    rawModeHint: 'Applies the rule changes directly to the provider own config: its groups and rule sets stay untouched. Node selection and rule presets are ignored in this mode.',
     appendOnly: 'Append only',
     rewrite: 'Rule rewrite',
     rewriteHint: 'Point matching rules at another group',
@@ -116,6 +120,14 @@ export const TransformSpec = (props) => {
       </div>
 
       <p class="text-sm text-gray-500 dark:text-gray-400 mb-4">{t('transformSectionTooltip')}</p>
+
+      <label class="flex items-start gap-2 mb-4 p-3 rounded-lg bg-gray-50 dark:bg-gray-700/30 cursor-pointer">
+        <input type="checkbox" x-model="rawMode" class="mt-0.5 w-4 h-4 rounded border-gray-300 text-primary-600 focus:ring-primary-500 dark:bg-gray-700 dark:border-gray-600" />
+        <span>
+          <span class="text-sm font-medium text-gray-800 dark:text-gray-100">{L.rawMode}</span>
+          <span class="block text-xs text-gray-500 dark:text-gray-400 mt-0.5">{L.rawModeHint}</span>
+        </span>
+      </label>
 
       <div x-show="transformMode === 'json'">
         <textarea
